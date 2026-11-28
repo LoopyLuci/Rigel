@@ -113,7 +113,8 @@ else()
     message(FATAL_ERROR "Rigel: the paged MoE runtime needs a GPU backend: GGML_CUDA=ON or GGML_HIP=ON")
 endif()
 
-target_link_libraries(llama PUBLIC ggml)
+find_package(Threads REQUIRED)
+target_link_libraries(llama PUBLIC ggml PRIVATE Threads::Threads)
 
 if (BUILD_SHARED_LIBS)
     set_target_properties(llama PROPERTIES POSITION_INDEPENDENT_CODE ON)
