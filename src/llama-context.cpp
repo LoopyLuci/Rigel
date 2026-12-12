@@ -3470,7 +3470,12 @@ llama_context::llama_context(
         
         // Rigel: a context that only measures memory (no_alloc, the -fit pass) gets no paged runtime. Its pager and
         // doorbell are process-wide state, and once that context is freed the real one found them stale.
+#ifdef RIGEL_CPU
+        if (cparams.moe_direct_io) LLAMA_LOG_WARN("%s: moe_direct_io needs a GPU; this build is CPU only, so it is OFF\n", __func__);
+        const bool moe_paged = false;
+#else
         const bool moe_paged = cparams.moe_direct_io && cparams.moe_gguf_path && !model.no_alloc();
+#endif
         if (moe_paged && hparams.dsv4_hc_mult > 0) {
             moe_init_ring();
         }

@@ -260,7 +260,9 @@ extern "C" {
         GGML_TYPE_Q1_0    = 41,
         GGML_TYPE_Q2_0    = 42,
         GGML_TYPE_F8_E4M3 = 43,
-        GGML_TYPE_COUNT   = 44,
+        GGML_TYPE_FRACTAL_64 = 44, // 64 weights in 30 bytes, read only
+        GGML_TYPE_VQ3_64  = 45, // 64 weights in 24 bytes, read only
+        GGML_TYPE_COUNT   = 46,
     };
 
     // [TAG_GGML_PREC]

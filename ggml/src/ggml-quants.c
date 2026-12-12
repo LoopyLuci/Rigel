@@ -2,6 +2,7 @@
 #include "ggml-common.h"
 
 #include "ggml-quants.h"
+#include "vq3_codebook.h"
 #include "ggml-impl.h"
 #include "ggml-cpu/ggml-cpu-impl.h"
 #include "ggml-cpu.h"
@@ -435,6 +436,59 @@ void dequantize_row_q1_0(const block_q1_0 * GGML_RESTRICT x, float * GGML_RESTRI
             const int bit_offset = j % 8;
             const uint8_t bit = (x[i].qs[byte_index] >> bit_offset) & 1;
             y[i*qk + j] = bit ? d : neg_d;
+        }
+    }
+}
+
+// Fractal-64 helpers: the weight table, and the 3-bit index of weight j of a block.
+static const int8_t kvalues_fractal3[8] = { -14, -8, -4, -1, 1, 4, 8, 14 };
+
+void ggml_fractal64_unpack(const block_fractal_64 * GGML_RESTRICT x, int8_t q[64], int mult[8]) {
+    for (int b = 0; b < 4; ++b) {
+        mult[b]     = 4 + (x->scales[b] & 0x0F);
+        mult[b + 4] = 4 + ((x->scales[b] >> 4) & 0x0F);
+    }
+    for (int g = 0; g < 4; ++g) {
+        for (int k = 0; k < 16; ++k) {
+            const int lo = (x->qs[k] >> (2*g)) & 0x03;
+            const int hi = (x->qh[k & 7] >> (2*g + (k >> 3))) & 0x01;
+            q[g*16 + k] = kvalues_fractal3[lo | (hi << 2)];
+        }
+    }
+}
+
+void dequantize_row_fractal_64(const block_fractal_64 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
+    assert(k % QK_FRACTAL_64 == 0);
+
+    const int64_t nb = k / QK_FRACTAL_64;
+
+    for (int64_t i = 0; i < nb; i++) {
+        const float d = GGML_FP16_TO_FP32(x[i].d);
+
+        int8_t q[64];
+        int    mult[8];
+        ggml_fractal64_unpack(&x[i], q, mult);
+
+        for (int j = 0; j < QK_FRACTAL_64; ++j) {
+            y[i*QK_FRACTAL_64 + j] = d * (float)(mult[j / 8] * q[j]);
+        }
+    }
+}
+
+void dequantize_row_vq3_64(const block_vq3_64 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
+    assert(k % QK_VQ3_64 == 0);
+
+    const int64_t nb = k / QK_VQ3_64;
+
+    for (int64_t i = 0; i < nb; i++) {
+        const float d = GGML_FP16_TO_FP32(x[i].d) * GGML_VQ3_G;
+
+        int8_t qw[64];
+        int    mult[8];
+        ggml_vq3_unpack(x[i].qs, qw, mult);
+
+        for (int j = 0; j < QK_VQ3_64; ++j) {
+            y[i*QK_VQ3_64 + j] = d * (float)(mult[j / 8] * qw[j]);
         }
     }
 }
@@ -5631,6 +5685,14 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
         case GGML_TYPE_Q2_0:
             {
                 VALIDATE_ROW_DATA_D_F16_IMPL(block_q2_0, data, nb);
+            } break;
+        case GGML_TYPE_FRACTAL_64:
+            {
+                VALIDATE_ROW_DATA_D_F16_IMPL(block_fractal_64, data, nb);
+            } break;
+        case GGML_TYPE_VQ3_64:
+            {
+                VALIDATE_ROW_DATA_D_F16_IMPL(block_vq3_64, data, nb);
             } break;
         case GGML_TYPE_Q4_0:
             {

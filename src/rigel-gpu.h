@@ -68,6 +68,52 @@
 #define __shfl_sync(mask, ...)      __shfl(__VA_ARGS__)
 #endif
 
+#elif defined(RIGEL_CPU)
+
+// No GPU: a CPU-only build. The paged MoE runtime is never switched on here (moe_direct_io is refused in llama-context.cpp),
+// so these host stand-ins only let the shared code compile. Streams and events are inert; copies are plain memcpy.
+#include <cstdlib>
+#include <cstring>
+
+typedef int   cudaError_t;
+typedef void * cudaStream_t;
+typedef void * cudaEvent_t;
+enum { cudaSuccess = 0, cudaErrorNotReady = 600 };
+enum { cudaStreamNonBlocking = 1, cudaEventDisableTiming = 2, cudaHostAllocDefault = 0, cudaHostRegisterDefault = 0 };
+enum cudaMemcpyKind { cudaMemcpyHostToDevice = 1, cudaMemcpyDeviceToHost = 2, cudaMemcpyDeviceToDevice = 3 };
+enum cudaStreamCaptureStatus { cudaStreamCaptureStatusNone = 0, cudaStreamCaptureStatusActive = 1 };
+
+static inline const char * cudaGetErrorString(cudaError_t) { return "no GPU in this build"; }
+static inline cudaError_t cudaGetDevice(int * d) { if (d) *d = 0; return cudaSuccess; }
+static inline cudaError_t cudaSetDevice(int) { return cudaSuccess; }
+static inline cudaError_t cudaMemGetInfo(size_t * f, size_t * t) { if (f) *f = 0; if (t) *t = 0; return cudaSuccess; }
+static inline cudaError_t cudaStreamCreateWithFlags(cudaStream_t * s, unsigned) { *s = nullptr; return cudaSuccess; }
+static inline cudaError_t cudaStreamDestroy(cudaStream_t) { return cudaSuccess; }
+static inline cudaError_t cudaStreamSynchronize(cudaStream_t) { return cudaSuccess; }
+static inline cudaError_t cudaStreamWaitEvent(cudaStream_t, cudaEvent_t, unsigned = 0) { return cudaSuccess; }
+static inline cudaError_t cudaStreamIsCapturing(cudaStream_t, cudaStreamCaptureStatus * st) { if (st) *st = cudaStreamCaptureStatusNone; return cudaSuccess; }
+static inline cudaError_t cudaEventCreate(cudaEvent_t * e) { *e = nullptr; return cudaSuccess; }
+static inline cudaError_t cudaEventCreateWithFlags(cudaEvent_t * e, unsigned) { *e = nullptr; return cudaSuccess; }
+static inline cudaError_t cudaEventDestroy(cudaEvent_t) { return cudaSuccess; }
+static inline cudaError_t cudaEventRecord(cudaEvent_t, cudaStream_t = nullptr) { return cudaSuccess; }
+static inline cudaError_t cudaEventQuery(cudaEvent_t) { return cudaSuccess; }
+static inline cudaError_t cudaEventSynchronize(cudaEvent_t) { return cudaSuccess; }
+static inline cudaError_t cudaEventElapsedTime(float * ms, cudaEvent_t, cudaEvent_t) { if (ms) *ms = 0.0f; return cudaSuccess; }
+template <typename T> static inline cudaError_t cudaMalloc(T ** p, size_t n) { *p = (T *) std::malloc(n); return *p ? cudaSuccess : 2; }
+static inline cudaError_t cudaFree(void * p) { std::free(p); return cudaSuccess; }
+static inline cudaError_t cudaMemset(void * p, int v, size_t n) { std::memset(p, v, n); return cudaSuccess; }
+static inline cudaError_t cudaMemsetAsync(void * p, int v, size_t n, cudaStream_t = nullptr) { std::memset(p, v, n); return cudaSuccess; }
+static inline cudaError_t cudaMemcpy(void * d, const void * s, size_t n, cudaMemcpyKind) { std::memcpy(d, s, n); return cudaSuccess; }
+static inline cudaError_t cudaMemcpyAsync(void * d, const void * s, size_t n, cudaMemcpyKind, cudaStream_t = nullptr) { std::memcpy(d, s, n); return cudaSuccess; }
+template <typename T> static inline cudaError_t cudaHostAlloc(T ** p, size_t n, unsigned) { *p = (T *) std::malloc(n); return *p ? cudaSuccess : 2; }
+static inline cudaError_t cudaFreeHost(void * p) { std::free(p); return cudaSuccess; }
+static inline cudaError_t cudaMemcpy2DAsync(void * d, size_t dpitch, const void * s, size_t spitch, size_t width, size_t height, cudaMemcpyKind, cudaStream_t = nullptr) {
+    for (size_t i = 0; i < height; i++) std::memcpy((char *) d + i * dpitch, (const char *) s + i * spitch, width);
+    return cudaSuccess;
+}
+static inline cudaError_t cudaHostRegister(void *, size_t, unsigned) { return cudaSuccess; }
+static inline cudaError_t cudaHostUnregister(void *) { return cudaSuccess; }
+
 #else
 
 #include <cuda_runtime.h>

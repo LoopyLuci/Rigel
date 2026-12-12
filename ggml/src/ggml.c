@@ -699,6 +699,22 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
         .to_float                 = (ggml_to_float_t) dequantize_row_q2_0,
         .from_float_ref           = (ggml_from_float_t) quantize_row_q2_0_ref,
     },
+    [GGML_TYPE_FRACTAL_64] = {
+        .type_name                = "fractal_64",
+        .blck_size                = QK_FRACTAL_64,
+        .type_size                = sizeof(block_fractal_64),
+        .is_quantized             = true,
+        .to_float                 = (ggml_to_float_t) dequantize_row_fractal_64,
+        .from_float_ref           = NULL, // read only
+    },
+    [GGML_TYPE_VQ3_64] = {
+        .type_name                = "vq3_64",
+        .blck_size                = QK_VQ3_64,
+        .type_size                = sizeof(block_vq3_64),
+        .is_quantized             = true,
+        .to_float                 = (ggml_to_float_t) dequantize_row_vq3_64,
+        .from_float_ref           = NULL, // read only
+    },
     [GGML_TYPE_Q4_0] = {
         .type_name                = "q4_0",
         .blck_size                = QK4_0,

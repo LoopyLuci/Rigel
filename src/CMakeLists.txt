@@ -110,7 +110,11 @@ elseif (GGML_HIP)
         target_link_libraries(llama PRIVATE uring)
     endif()
 else()
-    message(FATAL_ERROR "Rigel: the paged MoE runtime needs a GPU backend: GGML_CUDA=ON or GGML_HIP=ON")
+    # No GPU backend: a CPU-only Rigel (for example on a phone). The paged MoE runtime stays off; it is the only part that
+    # needs a GPU, and rigel-cpu-stubs.cpp stands in for its CUDA/HIP files.
+    message(STATUS "Rigel: no GPU backend, building CPU only (paged MoE disabled)")
+    target_sources(llama PRIVATE rigel-cpu-stubs.cpp)
+    target_compile_definitions(llama PRIVATE RIGEL_CPU)
 endif()
 
 find_package(Threads REQUIRED)

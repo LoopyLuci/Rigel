@@ -5,6 +5,7 @@
 #include "simd-mappings.h"
 #include "vec.h"
 #include "ggml-quants.h"
+#include "../vq3_codebook.h"
 #include "quants.h"
 
 #include "arch-fallback.h"
@@ -14,6 +15,9 @@
 #include <float.h>
 #include <stdlib.h> // for qsort
 #include <stdio.h>  // for GGML_ASSERT
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
 
 #define GROUP_MAX_EPS 1e-15f
 #define GROUP_MAX_EPS_IQ3_XXS 1e-8f
@@ -174,6 +178,101 @@ void ggml_vec_dot_q1_0_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, c
         }
 
         sumf += d0 * sumi;
+    }
+
+    *s = sumf;
+}
+
+// 32 weights (four sub-blocks of 8, each with its own multiplier) against 32 Q8_0 values.
+static inline int ggml_dot32_mult(const int8_t * GGML_RESTRICT q, const int8_t * GGML_RESTRICT y, const int * GGML_RESTRICT mult) {
+#if defined(__AVX2__)
+    const __m256i a  = _mm256_loadu_si256((const __m256i *) q);
+    const __m256i b  = _mm256_loadu_si256((const __m256i *) y);
+    // |a| * sign(b, a) keeps the product signed and fits the unsigned x signed multiply
+    const __m256i p  = _mm256_maddubs_epi16(_mm256_sign_epi8(a, a), _mm256_sign_epi8(b, a));
+    const __m256i m  = _mm256_set_epi16(
+        (short) mult[3], (short) mult[3], (short) mult[3], (short) mult[3],
+        (short) mult[2], (short) mult[2], (short) mult[2], (short) mult[2],
+        (short) mult[1], (short) mult[1], (short) mult[1], (short) mult[1],
+        (short) mult[0], (short) mult[0], (short) mult[0], (short) mult[0]);
+    const __m256i r  = _mm256_madd_epi16(p, m);
+    __m128i v = _mm_add_epi32(_mm256_castsi256_si128(r), _mm256_extracti128_si256(r, 1));
+    v = _mm_add_epi32(v, _mm_shuffle_epi32(v, 0x4E));
+    v = _mm_add_epi32(v, _mm_shuffle_epi32(v, 0xB1));
+    return _mm_cvtsi128_si32(v);
+#else
+    int sumi = 0;
+    for (int b = 0; b < 4; b++) {
+        int sb = 0;
+        for (int j = 0; j < 8; j++) {
+            sb += (int) q[b*8 + j] * (int) y[b*8 + j];
+        }
+        sumi += sb * mult[b];
+    }
+    return sumi;
+#endif
+}
+
+void ggml_vec_dot_fractal_64_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    assert(n % QK_FRACTAL_64 == 0);
+    assert(nrc == 1);
+    UNUSED(nrc);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(bs);
+
+    const int nb = n / QK_FRACTAL_64;
+
+    const block_fractal_64 * GGML_RESTRICT x = vx;
+    const block_q8_0       * GGML_RESTRICT y = vy;
+
+    float sumf = 0.0f;
+
+    for (int i = 0; i < nb; i++) {
+        const float d0 = GGML_CPU_FP16_TO_FP32(x[i].d);
+
+        int8_t q[64];
+        int    mult[8];
+        ggml_fractal64_unpack(&x[i], q, mult);
+
+        for (int k = 0; k < 2; k++) {
+            const block_q8_0 * GGML_RESTRICT yb = &y[i*2 + k];
+            const int sumi = ggml_dot32_mult(q + k*32, yb->qs, mult + k*4);
+            sumf += d0 * GGML_CPU_FP16_TO_FP32(yb->d) * (float)sumi;
+        }
+    }
+
+    *s = sumf;
+}
+
+void ggml_vec_dot_vq3_64_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    assert(n % QK_VQ3_64 == 0);
+    assert(nrc == 1);
+    UNUSED(nrc);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(bs);
+
+    const int nb = n / QK_VQ3_64;
+
+    const block_vq3_64 * GGML_RESTRICT x = vx;
+    const block_q8_0   * GGML_RESTRICT y = vy;
+
+    float sumf = 0.0f;
+
+    for (int i = 0; i < nb; i++) {
+        const float d0 = GGML_CPU_FP16_TO_FP32(x[i].d) * GGML_VQ3_G;
+
+        int8_t qw[64];
+        int    mult[8];
+        ggml_vq3_unpack(x[i].qs, qw, mult);
+
+        // one block is 64 weights: two Q8_0 blocks of 32, four sub-blocks of 8 each
+        for (int k = 0; k < 2; k++) {
+            const block_q8_0 * GGML_RESTRICT yb = &y[i*2 + k];
+            const int sumi = ggml_dot32_mult(qw + k*32, yb->qs, mult + k*4);
+            sumf += d0 * GGML_CPU_FP16_TO_FP32(yb->d) * (float)sumi;
+        }
     }
 
     *s = sumf;

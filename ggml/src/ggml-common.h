@@ -191,6 +191,28 @@ typedef struct {
 } block_q2_0;
 static_assert(sizeof(block_q2_0) == sizeof(ggml_half) + QK2_0 / 4, "wrong q2_0 block size/padding");
 
+// Fractal-64: 64 weights in 30 bytes (3.75 bits each). Eight sub-blocks of 8
+// weights; each weight is a 3-bit index (2 low bits in qs, 1 high bit in qh)
+// into the table {-14,-8,-4,-1,1,4,8,14}, times d * (4 + 4-bit sub-scale).
+#define QK_FRACTAL_64 64
+typedef struct {
+    ggml_half d;              // scale
+    uint8_t   scales[4];      // eight 4-bit sub-scales (low nibbles: blocks 0-3, high: 4-7)
+    uint8_t   qs[16];
+    uint8_t   qh[8];
+} block_fractal_64;
+static_assert(sizeof(block_fractal_64) == 30, "wrong fractal_64 block size/padding");
+
+// VQ3-64: 64 weights in 24 bytes (3.0 bits each). qs holds 22 bytes: the low 7
+// bits of each are a codebook index; the top bit of each (plus bit 6 of the last
+// two) form 24 bits that carry eight 3-bit sub-scales.
+#define QK_VQ3_64 64
+typedef struct {
+    ggml_half d;              // scale
+    uint8_t   qs[22];
+} block_vq3_64;
+static_assert(sizeof(block_vq3_64) == 24, "wrong vq3_64 block size/padding");
+
 #define QK4_0 32
 typedef struct {
     ggml_half d;           // delta
