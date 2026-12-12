@@ -124,6 +124,31 @@ int main() {
         assert(fabs(fgot - fwant) <= 1e-3 * (1.0 + fabs(fwant)));
     }
 
+    // the CPU dot product of type 44 against its dequantizer, over many random rows (the SIMD unpacker)
+    {
+        const ggml_type_traits * ft = ggml_get_type_traits(GGML_TYPE_FRACTAL_64);
+        const ggml_type_traits_cpu * fc = ggml_get_type_traits_cpu(GGML_TYPE_FRACTAL_64);
+        uint32_t seed = 12345;
+        auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+        for (int row = 0; row < 200; row++) {
+            std::vector<uint8_t> w(30 * 8);
+            for (auto & v : w) v = (uint8_t) rnd();
+            for (int b = 0; b < 8; b++) { const uint16_t d = 0x2C00; memcpy(&w[b * 30], &d, 2); }
+            std::vector<float> x(512);
+            for (auto & v : x) v = (float) (rnd() % 2001) / 1000.0f - 1.0f;
+            std::vector<uint8_t> q(34 * 16);
+            ggml_get_type_traits(GGML_TYPE_Q8_0)->from_float_ref(x.data(), q.data(), 512);
+            std::vector<float> wf(512), qf(512);
+            ft->to_float(w.data(), wf.data(), 512);
+            ggml_get_type_traits(GGML_TYPE_Q8_0)->to_float(q.data(), qf.data(), 512);
+            double want = 0;
+            for (int i = 0; i < 512; i++) want += (double) wf[i] * qf[i];
+            float got = 0;
+            fc->vec_dot(512, &got, 0, w.data(), 0, q.data(), 0, 1);
+            assert(fabs(got - want) <= 1e-3 * (1.0 + fabs(want)));
+        }
+    }
+
     printf("test-vq3: ok\n");
     return 0;
 }

@@ -213,6 +213,38 @@ static inline int ggml_dot32_mult(const int8_t * GGML_RESTRICT q, const int8_t *
 #endif
 }
 
+// A faster unpacker for the fractal_64 dot product below. It gives the same values as ggml_fractal64_unpack.
+#if defined(__SSSE3__)
+static inline void ggml_fractal64_unpack_fast(const block_fractal_64 * GGML_RESTRICT x, int8_t q[64], int mult[8]) {
+    for (int b = 0; b < 4; ++b) {
+        mult[b]     = 4 + (x->scales[b] & 0x0F);
+        mult[b + 4] = 4 + ((x->scales[b] >> 4) & 0x0F);
+    }
+    const __m128i tab  = _mm_setr_epi8(-14, -8, -4, -1, 1, 4, 8, 14, 0, 0, 0, 0, 0, 0, 0, 0);
+    const __m128i m3   = _mm_set1_epi8(0x03);
+    const __m128i m4   = _mm_set1_epi8(0x04);
+    const __m128i qs   = _mm_loadu_si128((const __m128i *) x->qs);
+    // qh[k & 7] >> (k >> 3): the first eight bytes as they are, the next eight shifted right by one bit
+    const __m128i qh8  = _mm_loadl_epi64((const __m128i *) x->qh);
+    const __m128i qh   = _mm_unpacklo_epi64(qh8, _mm_and_si128(_mm_srli_epi16(qh8, 1), _mm_set1_epi8(0x7F)));
+    // the high bit of the index of group g is bit 2g of qh; it is moved to bit 2
+    const __m128i h0 = _mm_and_si128(_mm_slli_epi16(qh, 2), m4);
+    const __m128i h1 = _mm_and_si128(qh, m4);
+    const __m128i h2 = _mm_and_si128(_mm_srli_epi16(qh, 2), m4);
+    const __m128i h3 = _mm_and_si128(_mm_srli_epi16(qh, 4), m4);
+    const __m128i i0 = _mm_or_si128(_mm_and_si128(qs, m3), h0);
+    const __m128i i1 = _mm_or_si128(_mm_and_si128(_mm_srli_epi16(qs, 2), m3), h1);
+    const __m128i i2 = _mm_or_si128(_mm_and_si128(_mm_srli_epi16(qs, 4), m3), h2);
+    const __m128i i3 = _mm_or_si128(_mm_and_si128(_mm_srli_epi16(qs, 6), m3), h3);
+    _mm_storeu_si128((__m128i *) (q +  0), _mm_shuffle_epi8(tab, i0));
+    _mm_storeu_si128((__m128i *) (q + 16), _mm_shuffle_epi8(tab, i1));
+    _mm_storeu_si128((__m128i *) (q + 32), _mm_shuffle_epi8(tab, i2));
+    _mm_storeu_si128((__m128i *) (q + 48), _mm_shuffle_epi8(tab, i3));
+}
+#else
+#define ggml_fractal64_unpack_fast ggml_fractal64_unpack
+#endif
+
 void ggml_vec_dot_fractal_64_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
     assert(n % QK_FRACTAL_64 == 0);
     assert(nrc == 1);
@@ -233,7 +265,7 @@ void ggml_vec_dot_fractal_64_q8_0(int n, float * GGML_RESTRICT s, size_t bs, con
 
         int8_t q[64];
         int    mult[8];
-        ggml_fractal64_unpack(&x[i], q, mult);
+        ggml_fractal64_unpack_fast(&x[i], q, mult);
 
         for (int k = 0; k < 2; k++) {
             const block_q8_0 * GGML_RESTRICT yb = &y[i*2 + k];
