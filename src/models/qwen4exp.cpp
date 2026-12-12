@@ -1,4 +1,5 @@
 #include "models.h"
+#include "qwen4exp-ple.h"
 #include "llama-impl.h"
 #include "llama-memory-hybrid-idx.h"
 #include "llama-memory-recurrent.h"
@@ -206,7 +207,7 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
 
         // the converter pads the table; a model synthesised from metadata has no tensor to ask
         const std::string ple_name = tn(LLM_TENSOR_PER_LAYER_TOKEN_EMBD, "weight").str();
-        ple_table_missing = !ml.no_alloc && ml.get_weight(ple_name.c_str()) == nullptr;
+        ple_table_missing = qwen4exp_ple_table_missing(ml.no_alloc, ml.get_weight(ple_name.c_str()) != nullptr);
         if (ple_table_missing) {
             // some trimmed files leave the table out; run without the PLE term rather than refuse to load
             LLAMA_LOG_WARN("%s: '%s' is not in this file; the per-layer embedding term is skipped, so output may be slightly off\n",
